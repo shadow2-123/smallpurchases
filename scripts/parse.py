@@ -59,9 +59,6 @@ def main() -> None:
                 page_error += 1
                 log.error("Error while parsing notice: %s", e)
         total_new += page_new
-        if page_new == 0 and page_error == 0:
-            log.info("Новых на странице нет, остановка, страница номер %s", page)
-            break
         page += 1
 
     log.info("Готово, новых: %s", total_new)
