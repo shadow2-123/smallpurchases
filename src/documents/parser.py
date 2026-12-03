@@ -19,8 +19,9 @@ class DocumentParser:
         document = self._read(data, suffix.lstrip("."))
 
         products_list = []
-        delivery_terms = self._find_delivery_terms(document)
-        delivery_places = self._find_delivery_places(document)
+        candidates = self._candidates(document)
+        delivery_terms = self._find_delivery_terms(candidates)
+        delivery_places = self._find_delivery_places(candidates)
 
         delivery_places = [
             place
@@ -42,7 +43,7 @@ class DocumentParser:
         tables = []
 
         for section in ir.get("sections", []):
-            for element in section.get("elements", []):
+            for element in self._blocks(section.get("elements", [])):
                 element_type = element.get("type")
 
                 if element_type in {"paragraph", "heading"}:
@@ -74,61 +75,65 @@ class DocumentParser:
             tables=tables,
         )
 
+    def _blocks(self, elements):
+        for element in elements:
+            if element.get("type") == "list":
+                yield from self._list_blocks(element)
+            elif element.get("type") == "text_box":
+                yield from self._blocks(element.get("content", element.get("elements", [])))
+            else:
+                yield element
+
+    def _list_blocks(self, block):
+        for item in block.get("items", []):
+            yield from self._blocks(item.get("content", []))
+            if item.get("nested"):
+                yield from self._list_blocks(item["nested"])
+
     def _find_products(self, document: ParsedDocumentText) -> List[Product]:
         return []
 
     def _find_delivery_terms(
             self,
-            document: ParsedDocumentText,
+            candidates: List[str],
     ) -> List[str]:
-        delivery_keywords = (
-            "срок поставки",
-            "сроки поставки",
-            "срок передачи",
-            "сроки передачи",
-            "срок исполнения контракта",
-            "поставка товара",
-            "поставить товар",
-            "поставка осуществляется",
-            "доставка и разгрузка",
-            "поставка производится",
-            "поставка должна быть",
-            "доставляет товар",
-            "доставка товара",
-            "поставка товара силами",
-            "поставка товара по адресу заказчика",
-            "продукция доставляется",
-        )
-
-        candidates = self._candidates(document)
-
         result = []
-
+        contract_terms = []
         for text in candidates:
-            normalized = self._normalize_text(text)
-            lower = normalized.lower()
-
-            explicit_term = re.search(
-                r"^(?:\d+(?:\.\d+)*\.?\s*)?срок(?:и|а|ов)?\s+(?:поставки|доставки|передачи|исполнения контракта)",
-                lower,
-            )
-            delivery = any(keyword in lower for keyword in delivery_keywords) or re.search(
-                r"\b(?:товар\w*|продукци\w*)\s+(?:поставля\w*|доставля\w*)", lower
-            )
-            if not explicit_term and not (delivery and self._has_time_expression(normalized)):
+            clause = self._clause(text)
+            if re.match(r"срок исполнения (?:контракта|договора)\s*[:–-]", clause) and self._has_time_expression(clause):
+                contract_terms.append(text)
+            if not re.match(
+                r"(?:(?:срок[и]?|период) (?:поставки|доставки|передачи|выполнения)"
+                r"|(?:поставка|доставка|отгрузка|передача)\b"
+                r"|(?:товар\w*|продукци\w*) (?:доставля|поставля)"
+                r"|поставщик (?:самостоятельно |обязуется |должен )?"
+                r"(?:доставляет|осуществляет поставку|поставить|поставляет))", clause,
+            ):
                 continue
+            if re.match(r"(?:поставка|доставка|передача) (?:документ|накладн)", clause):
+                continue
+            if self._has_time_expression(clause) or re.search(
+                r"(?:по заявк\w*|на основании заявки) [«\"]?заказчика", clause
+            ):
+                result.append(text)
+        return self._unique(result or contract_terms)
 
-            result.append(normalized)
-
-        return self._unique(result)
+    @staticmethod
+    def _clause(text):
+        return re.sub(r"^(?:\d+\.)+\s*", "", text.casefold()).strip()
 
     def _extract_text(self, content: list[dict[str, Any]]) -> str:
         # Runs are adjacent pieces of a word; paragraphs are separate blocks.
         parts = []
-        for item in content:
+        for item in self._blocks(content):
             kind = item.get("type")
             if kind == "text":
                 parts.append(item.get("text", ""))
+            elif kind == "table":
+                for row in item.get("rows", []):
+                    for cell in row.get("cells", []):
+                        parts.extend(["\n", self._extract_text(cell.get("content", [])), "\n"])
             elif kind == "line_break":
                 parts.append("\n")
             if "content" in item:
@@ -140,19 +145,56 @@ class DocumentParser:
         return "".join(parts)
 
     def _candidates(self, document: ParsedDocumentText) -> List[str]:
-        candidates = list(document.paragraphs)
+        candidates = list(self._lines(document.paragraphs))
         for table in document.tables:
+            address_columns = []
             for row in table.rows:
-                text = " ".join(cell.strip() for cell in row if cell.strip())
-                candidates.extend(self._split_paragraph(text))
+                cells = [self._normalize_text(cell) for cell in row]
+                headers = [i for i, cell in enumerate(cells) if self._place_label(cell)]
+                if headers and len(cells) == 2 and headers == [0] and self._address(cells[1]):
+                    candidates.append(cells[0].rstrip(":.") + ": " + cells[1])
+                elif headers:
+                    address_columns = headers
+                else:
+                    for i in address_columns:
+                        if i < len(cells) and self._address(cells[i]):
+                            candidates.append("Место поставки: " + cells[i])
+                if len(cells) == 2 and re.fullmatch(r"сроки? (?:поставки|доставки)[:.]?", cells[0], re.I):
+                    candidates.append(" ".join(cells))
+                for cell in row:
+                    candidates.extend(self._lines(cell.splitlines()))
         return candidates
+
+    def _lines(self, paragraphs):
+        pending = ""
+        for paragraph in paragraphs:
+            for part in self._split_paragraph(paragraph):
+                text = self._normalize_text(part)
+                if self._place_label(text):
+                    pending = text
+                else:
+                    if pending and self._address(text) and not re.match(r"\d+\.\d+|\w+\s*:", text):
+                        yield pending.rstrip(":.") + ": " + text
+                    else:
+                        yield text
+                    pending = ""
+
+    def _place_label(self, text):
+        return re.fullmatch(r"(?:место|адрес) (?:поставки|доставки|получател(?:я|ей))"
+                            r"(?: \(доставки\))?[:.]?", self._clause(text))
+
+    @staticmethod
+    def _address(text):
+        return re.search(r"\b(?:ул\.|улица\b|г\.\s*[а-я]|д\.\s*\d|шоссе\b|площадь\b|"
+                         r"проспект\b|переулок\b|с\.\s*[а-я]|п\.\s*[а-я]|\d{6}\b)", text, re.I)
 
     def _unique(self, texts: List[str]) -> List[str]:
         result = []
         seen = set()
         for text in texts:
             text = self._normalize_text(text)
-            key = text.casefold().replace("ё", "е")
+            key = self._clause(text).replace("ё", "е")
+            key = re.sub(r"^(место поставки|срок поставки)\s*[:–-]\s*", r"\1 ", key)
             if key and key not in seen:
                 result.append(text)
                 seen.add(key)
@@ -184,59 +226,41 @@ class DocumentParser:
             return True
 
         return bool(re.search(
-            r"\b(?:0?[1-9]|[12]\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:\d{4}|\d{2})\b"
+            r"\b(?:0?[1-9]|[12]\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:\d{4}|\d{2})(?=\b|г\b)"
             r"|\b\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\b"
+            r"|\b\d+\s*(?:\([^()]*\)\s*)?(?:(?:рабочих|календарных)\s+)?(?:дней|дня|день|суток|недел[ьи]|месяц(?:а|ев)?)\b"
             r"|\b(?:через|за)\s+\d+\s*(?:\([^)]*\)\s*)?(?:(?:рабочих|календарных)\s+)?(?:дн|день|недел|месяц|час)"
             r"|\bс\s+\d{1,2}[.:]\d{2}\s+до\s+\d{1,2}[.:]\d{2}", lower,
         ))
 
     def _find_delivery_places(
             self,
-            document: ParsedDocumentText,
+            candidates: List[str],
     ) -> List[str]:
-        delivery_place_keywords = (
-            "место поставки",
-            "место доставки",
-            "адрес поставки",
-            "адрес доставки",
-            "доставляет товар заказчику по адресу",
-            "доставка товара по адресу",
-            "поставка товара по адресу",
-            "передача товара осуществляется по адресу",
-            "передача товара по адресу",
-            "поставка товара силами",
-            "поставка товара по адресу заказчика",
-            "продукция доставляется",
-        )
-
-        candidates = self._candidates(document)
-
         result = []
-
         for text in candidates:
-            normalized = self._normalize_text(text)
-            lower = normalized.lower()
-
-            if any(keyword in lower for keyword in delivery_place_keywords) or (
-                re.search(r"\b(?:постав\w*|достав\w*|переда\w*|получател\w*)\b", lower)
-                and re.search(r"\bпо адресу\b", lower)
-            ):
-                result.append(normalized)
-
-        for table in document.tables:
-            address_columns = []
-            for row in table.rows:
-                headers = [i for i, cell in enumerate(row) if re.search(
-                    r"^(?:адрес|место)\s+(?:получателя|получателей|поставки|доставки)\s*[:.]?$",
-                    self._normalize_text(cell).lower(),
-                )]
-                if headers:
-                    address_columns = headers
-                    if all(len(self._normalize_text(row[i])) < 70 for i in headers):
-                        continue
-                if address_columns and any(i < len(row) and row[i].strip() for i in address_columns):
-                    result.append(" ".join(cell for cell in row if cell.strip()))
-
+            clause = self._clause(text)
+            if re.search(r"^(?:(?:адрес|место) )?(?:поставк[аи]|доставк[аи]|передач[аи]) (?:оригиналов |копий )?(?:документ|накладн)", clause):
+                continue
+            labeled = re.match(
+                r"(?:(?:место|адрес) (?:поставки|доставки|передачи|получателя)"
+                r"|объект\s*:)", clause,
+            )
+            action = re.match(
+                r"(?:поставка|доставка|передача|продукция доставляется|товар поставляется"
+                r"|поставщик (?:самостоятельно |обязуется )?(?:доставляет|поставляет|осуществляет)"
+                r"|продавец передает)", clause,
+            )
+            if action and "самовывоз" in clause and "азс" in clause:
+                result.append(text)
+            elif (labeled or action) and self._address(text):
+                if clause.startswith("объект:"):
+                    text = re.split(r"(?<=\.)\s+(?=[А-ЯЁ][а-яё]{2,}\s)", text, maxsplit=1)[0]
+                result.append(text)
+            elif labeled and ":" in clause:
+                value = clause.partition(":")[2].strip()
+                if re.match(r"(?:склад|территория|пункт выдачи|азс|магазин|самовывоз|мбоу|буз|мбдоу|гбуз)\b", value):
+                    result.append(text)
         return self._unique(result)
 
     @staticmethod
