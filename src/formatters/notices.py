@@ -40,6 +40,7 @@ def format_spec_html(spec: str) -> str:
 def format_notice_plain(
     notice: Notice,
     documents: dict[str, DocumentParseResult],
+    specifications=(),
 ) -> tuple[str, str]:
     subject = format_subject(notice)
     body = (
@@ -47,12 +48,14 @@ def format_notice_plain(
         f"\nСпецификация\n\n{notice.spec}"
         f"{format_docs_plain(notice.docs)}"
         f"{format_document_info_plain(documents)}"
+        f"{format_specifications(specifications)}"
     )
     return subject, body
 
 def format_notice_html(
     notice: Notice,
     documents: dict[str, DocumentParseResult],
+    specifications=(),
 ) -> tuple[str, str]:
     subject = format_subject(notice)
     url = f"https://wt.udmr.ru/smallpurchases/GzwSP/Notice?noticeLink={notice.link}"
@@ -64,6 +67,7 @@ def format_notice_html(
         {format_spec_html(notice.spec)}
         {format_docs_html(notice.docs)}
         {format_document_info_html(documents)}
+        {format_specifications(specifications, html=True)}
       </body>
     </html>
     """
@@ -205,3 +209,22 @@ def format_document_info_plain(
         lines.extend(f"- {place}" for place in places)
 
     return "\n".join(lines)
+
+def format_specifications(files, html=False):
+    if not files:
+        return ""
+    lines = ["Спецификация из файлов"]
+    for filename, items, status in files:
+        lines.append(filename)
+        if not items:
+            lines.append(status or "Строки спецификации не распознаны")
+        for item in items:
+            quantity = item.quantity or "не извлечено"
+            heading = item.quantity_header or "Количество"
+            fields = [item.name, f"{heading}: {quantity}"]
+            if item.unit:
+                fields.append(f"Ед. изм.: {item.unit}")
+            lines.append(f"Табл. {item.table}, стр. {item.row} — " + " | ".join(fields))
+    if html:
+        return "<p>" + "<br>".join(escape(line) for line in lines) + "</p>"
+    return "\n\n" + "\n".join(lines)
