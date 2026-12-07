@@ -16,6 +16,7 @@ from mail.client import MailClient
 from filters import ExcludeFilter
 from wt_client import WTClient
 from documents import DocumentParser
+from documents.specification import read_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,18 +48,27 @@ def send_list(db: Database, mail: MailClient, client: WTClient, to: str, notices
             continue
 
         document_parser = DocumentParser()
+        specifications = []
         attachments = []
         document_parse_results = {}
         for filename, url in parse_docs(notice.docs):
             try:
                 data = client.download_file(url)
             except Exception:
+                specifications.append((filename, [], "Не удалось скачать файл"))
                 log.exception("не скачал %s %s", notice.number, filename)
                 continue
             if len(data) > 8 * 1024 * 1024:
+                specifications.append((filename, [], "Пропущен по размеру"))
                 log.info("слишком большой %s %s", notice.number, filename)
                 continue
             attachments.append((filename, data))
+            try:
+                items, status = read_spec(data, filename)
+            except Exception:
+                log.exception("Ошибка чтения таблиц %s %s", notice.number, filename)
+                items, status = [], "Ошибка чтения таблиц"
+            specifications.append((filename, items, status))
             try:
                 document_parse_results[filename] = document_parser.parse(
                     data,
@@ -71,8 +81,8 @@ def send_list(db: Database, mail: MailClient, client: WTClient, to: str, notices
                     filename,
                 )
 
-        subject, body_html = format_notice_html(notice, document_parse_results)
-        _, body_plain = format_notice_plain(notice, document_parse_results)
+        subject, body_html = format_notice_html(notice, document_parse_results, specifications)
+        _, body_plain = format_notice_plain(notice, document_parse_results, specifications)
 
         log.info("кладу вложений: %s", [name for name, _ in attachments])
 
