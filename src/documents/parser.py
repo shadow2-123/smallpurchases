@@ -3,7 +3,10 @@ from pathlib import Path
 from typing import List, Any
 from office_oxide import Document
 from documents.schemas import DocumentParseResult, ParsedDocumentText, Product, Table
+from .specification import SpecificationParser
+import logging
 
+log = logging.getLogger(__name__)
 
 class DocumentParser:
     def parse(self, data: bytes, filename: str) -> DocumentParseResult:
@@ -18,7 +21,16 @@ class DocumentParser:
 
         document = self._read(data, suffix.lstrip("."))
 
-        products_list = []
+        try:
+            products_list = SpecificationParser().parse(
+                document.tables
+            )
+        except Exception:
+            log.exception(
+                "Ошибка разбора спецификации %s",
+                filename,
+            )
+            products_list = []
         candidates = self._candidates(document)
         delivery_terms = self._find_delivery_terms(candidates)
         delivery_places = self._find_delivery_places(candidates)
