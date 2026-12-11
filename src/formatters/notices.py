@@ -47,6 +47,7 @@ def format_notice_plain(
         f"\nСпецификация\n\n{notice.spec}"
         f"{format_docs_plain(notice.docs)}"
         f"{format_document_info_plain(documents)}"
+        f"{format_products_plain(documents)}"
     )
     return subject, body
 
@@ -64,6 +65,7 @@ def format_notice_html(
         {format_spec_html(notice.spec)}
         {format_docs_html(notice.docs)}
         {format_document_info_html(documents)}
+        {format_products_html(documents)}
       </body>
     </html>
     """
@@ -88,6 +90,81 @@ def format_subject(notice: Notice) -> str:
         notice.customer_name,
     ])
 
+def format_products_html(
+    documents: dict[str, DocumentParseResult],
+) -> str:
+    parts = []
+
+    for filename, result in documents.items():
+        if not result.products_list:
+            continue
+
+        parts.append(
+            f"<p><b>{escape(filename)}</b></p>"
+        )
+
+        parts.append(
+            "<table border='1' cellpadding='6' cellspacing='0'>"
+            "<tr>"
+            "<th>Наименование</th>"
+            "<th>Ед. изм.</th>"
+            "<th>Кол-во</th>"
+            "</tr>"
+        )
+
+        for product in result.products_list:
+            parts.append(
+                "<tr>"
+                f"<td>{escape(product.name)}</td>"
+                f"<td>{escape(product.unit or '—')}</td>"
+                f"<td>{escape(product.quantity or '—')}</td>"
+                "</tr>"
+            )
+
+        parts.append("</table>")
+
+    if not parts:
+        return ""
+
+    return (
+        "<br>"
+        "<div style='border:1px solid #ccc; padding:10px;'>"
+        "<b>Спецификация из документов</b>"
+        "<br>"
+        "<small>Данные извлечены автоматически. "
+        "Возможны неточности и повторы.</small>"
+        + "".join(parts)
+        + "</div>"
+    )
+
+def format_products_plain(
+    documents: dict[str, DocumentParseResult],
+) -> str:
+    lines = []
+
+    for filename, result in documents.items():
+        if not result.products_list:
+            continue
+
+        lines.append("")
+        lines.append(filename)
+
+        for product in result.products_list:
+            lines.append(
+                f"- {product.name} | "
+                f"{product.unit or '—'} | "
+                f"{product.quantity or '—'}"
+            )
+
+    if not lines:
+        return ""
+
+    return (
+        "\n\nСпецификация из документов\n"
+        "Данные извлечены автоматически. "
+        "Возможны неточности и повторы.\n"
+        + "\n".join(lines)
+    )
 
 def format_docs_html(docs: str) -> str:
     if not docs.strip():
