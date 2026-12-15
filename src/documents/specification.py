@@ -175,7 +175,7 @@ class SpecificationParser:
         if not values:
             return True
 
-        if len(values) > 1 and len(set(values)) == 1:
+        if len(set(values)) < 2:
             return True
 
         if all(
