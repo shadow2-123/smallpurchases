@@ -28,25 +28,25 @@ class DocumentParser:
                 delivery_places=[]
             )
 
-        document = self._read(data, suffix.lstrip("."))
-
-        products_list = []
-        candidates = self._candidates(document)
         delivery_terms = []
         delivery_places = []
-        text = "\n".join(candidates)
 
-        if text.strip():
+        with Document.from_bytes(data, suffix.lstrip(".")) as document:
             try:
-                delivery = self._delivery_extractor.extract(text)
+                text = document.plain_text()
+                if text.strip():
+                    delivery = self._delivery_extractor.extract(text)
+                    delivery_terms = self._unique(delivery.times)
+                    delivery_places = self._unique(delivery.places)
             except Exception:
                 log.exception("Ошибка mz_ml при обработке %s", filename)
-            else:
-                delivery_terms = self._unique(delivery.times)
-                delivery_places = self._unique(delivery.places)
+                delivery_terms = []
+                delivery_places = []
 
-        delivery_terms = delivery_terms or self._find_delivery_terms(candidates)
-        delivery_places = delivery_places or self._find_delivery_places(candidates)
+            if not delivery_terms or not delivery_places:
+                candidates = self._candidates(self._read(document))
+                delivery_terms = delivery_terms or self._find_delivery_terms(candidates)
+                delivery_places = delivery_places or self._find_delivery_places(candidates)
 
         delivery_places = [
             place
@@ -55,14 +55,13 @@ class DocumentParser:
         ]
 
         return DocumentParseResult(
-            products_list=products_list,
+            products_list=[],
             delivery_terms=delivery_terms,
             delivery_places=delivery_places,
         )
 
-    def _read(self, data: bytes, format_: str) -> ParsedDocumentText:
-        with Document.from_bytes(data, format_) as document:
-            ir = document.to_ir()
+    def _read(self, document: Document) -> ParsedDocumentText:
+        ir = document.to_ir()
 
         paragraphs = []
         tables = []
