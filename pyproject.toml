@@ -1,7 +1,7 @@
 [project]
 name = "smallpurchases"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "requests",
     "python-dotenv",
@@ -13,6 +13,7 @@ dependencies = [
     "transliterate",
     "office-oxide",
     "columnalchemy>=0.10.1",
+    "mz-ml",
 ]
 
 [build-system]
@@ -21,3 +22,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.uv.sources]
+mz-ml = { git = "https://github.com/shadow2-123/MZ_ML.git", rev = "v0.1.0" }

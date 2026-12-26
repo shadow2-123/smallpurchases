@@ -39,6 +39,7 @@ def parse_args() -> str:
 def send_list(db: Database, mail: MailClient, client: WTClient, to: str, notices: list[Notice]) -> None:
     log.info("Начало рассылки")
     filter_ = ExcludeFilter(ROOT / "exclude.txt")
+    document_parser = DocumentParser()
 
     for notice in notices:
         if filter_.is_excluded(notice.name, notice.spec, notice.okpd_code):
@@ -46,7 +47,6 @@ def send_list(db: Database, mail: MailClient, client: WTClient, to: str, notices
             db.mark_ignored(notice.link)
             continue
 
-        document_parser = DocumentParser()
         attachments = []
         document_parse_results = {}
         for filename, url in parse_docs(notice.docs):

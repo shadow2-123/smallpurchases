@@ -32,16 +32,9 @@ def main() -> None:
         print(path.name)
 
         try:
-            document = parser._read(
-                data=path.read_bytes(),
-                format_=path.suffix.lower().lstrip("."),
-            )
-
-            delivery_terms = parser._find_delivery_terms(document)
-            delivery_places = parser._find_delivery_places(document)
-
-            print_results("TERM", delivery_terms)
-            print_results("PLACE", delivery_places)
+            result = parser.parse(path.read_bytes(), path.name)
+            print_results("TERM", result.delivery_terms)
+            print_results("PLACE", result.delivery_places)
 
         except Exception as e:
             print(f"ERROR: {type(e).__name__}: {e}")

@@ -1,11 +1,23 @@
+import logging
 import re
+from functools import cached_property
 from pathlib import Path
 from typing import List, Any
+
+from mz_ml import DeliveryExtractor
 from office_oxide import Document
+
 from documents.schemas import DocumentParseResult, ParsedDocumentText, Product, Table
 
 
+log = logging.getLogger(__name__)
+
+
 class DocumentParser:
+    @cached_property
+    def _delivery_extractor(self) -> DeliveryExtractor:
+        return DeliveryExtractor()
+
     def parse(self, data: bytes, filename: str) -> DocumentParseResult:
         suffix = Path(filename).suffix.lower()
 
@@ -20,8 +32,21 @@ class DocumentParser:
 
         products_list = []
         candidates = self._candidates(document)
-        delivery_terms = self._find_delivery_terms(candidates)
-        delivery_places = self._find_delivery_places(candidates)
+        delivery_terms = []
+        delivery_places = []
+        text = "\n".join(candidates)
+
+        if text.strip():
+            try:
+                delivery = self._delivery_extractor.extract(text)
+            except Exception:
+                log.exception("Ошибка mz_ml при обработке %s", filename)
+            else:
+                delivery_terms = self._unique(delivery.times)
+                delivery_places = self._unique(delivery.places)
+
+        delivery_terms = delivery_terms or self._find_delivery_terms(candidates)
+        delivery_places = delivery_places or self._find_delivery_places(candidates)
 
         delivery_places = [
             place
